@@ -333,23 +333,39 @@ namespace KeibaDataCollector.Services
             var marked = day.Where(r => Owns(r.Key) && !r.Cancelled && !r.HasResult && r.Predictions.Count > 0).ToList();
             PostTimeStore.Apply(targetDate, marked.Select(r => r.Key));
             var now = DateTime.Now;
+
+            // 発走時刻が分からないレースは、いつ確かめればよいか決められない。黙って飛ばすと
+            // 取りこぼしの理由が分からないので、件数を残す。
+            var unknownPostTime = marked.Count(r => !r.Key.PostDateTime.HasValue);
+            if (unknownPostTime > 0)
+                Console.WriteLine($"[{_source.SourceName}] 発走時刻が分からないため取消を確かめられないレース: {unknownPostTime}件");
+
             var due = marked.Where(r => r.Key.PostDateTime.HasValue && now < r.Key.PostDateTime.Value
                                         && r.Key.PostDateTime.Value - now <= ScratchCheckWindow).ToList();
             if (due.Count == 0) return 0;
             EnsureInitialized();
 
-            var replaced = 0;
+            int replaced = 0, checkedRaces = 0;
             foreach (var race in due)
             {
                 if (ct.IsCancellationRequested) break;
                 try
                 {
                     var odds = FetchOddsAndScratches(race.Key);
-                    if (odds == null) continue; // オッズがまだ無い・取れない。次の回に確かめる。
-                    var scratchedMarks = race.Predictions.Keys.Where(odds.Value.Scratched.Contains).ToList();
+                    // オッズがまだ無い・揃っていない（発売直後など）。次の回に確かめる。
+                    if (odds == null || odds.Value.ByUmaban.Count < Marks.Length) continue;
+
+                    // 取消の馬は、JRA-VAN の仕様では単勝オッズ欄が "----" / "****" になる。
+                    // UmaConn（地方・ばんえい）はこの形で返さないことがあり、2026-11-28・29 に地方・ばんえいで
+                    // 印の付いた取消馬を6件見逃した（中央は0件）。そこで「印の付いた馬なのに有効なオッズが無い」
+                    // ものも取消とみなす。印の付く馬（評価上位）が発走30分前に1票も入っていないことは実際には無い。
+                    var scratchedMarks = race.Predictions.Keys
+                        .Where(u => odds.Value.Scratched.Contains(u) || !odds.Value.ByUmaban.ContainsKey(u))
+                        .ToList();
+                    checkedRaces++;
                     if (scratchedMarks.Count == 0) continue;
 
-                    var marks = RebuildMarks(race.Key, odds.Value.ByUmaban, odds.Value.Scratched);
+                    var marks = RebuildMarks(race.Key, odds.Value.ByUmaban);
                     if (marks.Count < Marks.Length)
                     {
                         Console.WriteLine($"[{_source.SourceName}] {race.Key.AsSlug()} 取消（{string.Join(",", scratchedMarks)}番）があったが、" +
@@ -367,18 +383,22 @@ namespace KeibaDataCollector.Services
                     Console.WriteLine($"[{_source.SourceName}] {race.Key.AsSlug()} 取消の確認に失敗（次の回に確認）: {ex.Message}");
                 }
             }
+            Console.WriteLine($"[{_source.SourceName}] 取消の確認: 発走30分前のレース{due.Count}件" +
+                              $"（オッズを確認{checkedRaces}件・付け直し{replaced}件）");
             return replaced;
         }
 
-        /// <summary>取消の馬を除いて印を付け直す。発売前スコアのレースはスコア順、それ以外は今のオッズの人気順。</summary>
-        private Dictionary<int, string> RebuildMarks(RaceKey race, Dictionary<int, JvRecordParser.TanshoOdds> byUmaban,
-            HashSet<int> scratched)
+        /// <summary>
+        /// 取消の馬を除いて印を付け直す。発売前スコアのレースはスコア順、それ以外は今のオッズの人気順。
+        /// どちらも、有効なオッズのある馬（＝走る馬）だけから選ぶ。
+        /// </summary>
+        private Dictionary<int, string> RebuildMarks(RaceKey race, Dictionary<int, JvRecordParser.TanshoOdds> byUmaban)
         {
             var marks = new Dictionary<int, string>();
             if (PublishesPreSale(race) && _preSale != null && _preSale.TryGetValue(race.AsSlug(), out var scored)
                 && scored.Skipped == null)
             {
-                var ranked = scored.Runners.Where(r => !scratched.Contains(r.Umaban))
+                var ranked = scored.Runners.Where(r => byUmaban.ContainsKey(r.Umaban))
                     .OrderByDescending(r => r.Score).ThenBy(r => r.Umaban).Select(r => r.Umaban).ToList();
                 for (int i = 0; i < Marks.Length && i < ranked.Count; i++) marks[ranked[i]] = Marks[i];
                 return marks;
