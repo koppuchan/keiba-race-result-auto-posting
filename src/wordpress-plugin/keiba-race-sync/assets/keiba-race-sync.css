@@ -376,6 +376,11 @@
     margin-top: .8em;
 }
 
+/* 無料レースの予想の直後に出す案内（JSで差し込む）。上の案内と同じ見た目で、予想との間を空ける。 */
+.keiba-after-cta {
+    margin: 1.6em 0 0;
+}
+
 @media (max-width: 480px) {
     .keiba-free-promo {
         padding: 1.2em .9em;
