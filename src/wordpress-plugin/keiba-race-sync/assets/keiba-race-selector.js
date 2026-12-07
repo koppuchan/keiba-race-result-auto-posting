@@ -70,6 +70,23 @@
             stepRaces.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
 
+        // 無料公開レースの予想を見た直後に、残りのレースはLINE登録で見られると案内する。
+        // 無料レースを開いた人が最も登録に近いが、ページ上部の案内はその時点で画面外にあるため。
+        // 鍵付きレースが無い（登録済みの）閲覧者や、鍵付きの案内が返ってきたときは出さない。
+        function appendAfterFreeCta(html) {
+            var lockedCount = root.querySelectorAll('.keiba-race-btn.is-locked').length;
+            if (!lockedCount || html.indexOf('keiba-locked') !== -1) {
+                return;
+            }
+            var box = document.createElement('div');
+            box.className = 'keiba-free-promo keiba-after-cta';
+            box.innerHTML =
+                '<p class="keiba-free-promo-headline">残り' + lockedCount + 'レースの予想はLINE登録で見放題</p>' +
+                '<p>LINEで友だち追加するだけ。登録料・月額料金は0円です。</p>' +
+                '<button type="button" class="keiba-line-cta" data-cta="prediction_after_free">LINE無料登録して全レースを見る</button>';
+            detailBody.appendChild(box);
+        }
+
         function selectRace(button) {
             var raceKey = button.dataset.raceKey;
             if (!raceKey || !endpoint) {
@@ -103,6 +120,7 @@
                             data.title || (view === 'prediction' ? '予想' : '出走表');
                     }
                     detailBody.innerHTML = data.html || '';
+                    appendAfterFreeCta(data.html || '');
                     stepDetail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 })
                 .catch(function () {
@@ -125,6 +143,19 @@
                 selectRace(button);
             }
         });
+
+        // TOPページの「登録せずに本日の無料1レースを見る」は #free 付きで来る。
+        // 鍵の外れたレースが1つだけ（＝未登録の閲覧者）なら、それを最初から開いておく。
+        // 登録済みの方は全レースの鍵が外れているので、どれか1つに決められず何もしない。
+        if (window.location.hash === '#free') {
+            var unlocked = root.querySelectorAll('.keiba-race-btn:not(.is-locked)');
+            var grid = unlocked.length === 1 ? unlocked[0].closest('.keiba-race-grid') : null;
+            if (grid) {
+                selectTrack(grid.dataset.track);
+                selectRace(unlocked[0]);
+                return;
+            }
+        }
 
         // 開催が1場だけなら、選ぶ手間を省いて最初から開いておく。
         if (trackButtons.length === 1) {
